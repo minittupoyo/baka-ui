@@ -20,7 +20,7 @@ pub const USAGE: &str = "\
 
 コマンドなしで起動するとシェルが常駐する。
 
-  toggle <launcher|quick|notifications|wallpapers>
+  toggle <launcher|quick|sound|notifications|wallpapers>
   wallpaper <パス|next>
   dnd                  おやすみモードを切り替える
   quit";

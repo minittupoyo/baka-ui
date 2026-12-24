@@ -1,10 +1,12 @@
 use gpui::{App, Context, FontWeight, ObjectFit, SharedString, Window, div, img, prelude::*, px};
 
-use super::{DEPTH, case, display, icon_key, key, led, overlay, slider};
+use super::{DEPTH, case, display, icon_key, key, led, overlay, slider, sound::level_row};
 use crate::{
     assets::icon,
     config::Store,
-    services::{Services, media::Control, notifications::Notifications, session::Power},
+    services::{
+        Services, audio::Target, media::Control, notifications::Notifications, session::Power,
+    },
     theme::Theme,
 };
 
@@ -58,8 +60,7 @@ impl Quick {
                 this.confirming = Some(power);
                 cx.notify();
             } else {
-                overlay::close(cx);
-                power.run(cx);
+                overlay::close_then(cx, move |cx| power.run(cx));
             }
         }))
     }
@@ -188,48 +189,29 @@ impl Render for Quick {
                     },
                     !input.muted,
                     &theme,
-                    move |cx| service.update(cx, |service, cx| service.toggle_input(cx)),
+                    move |cx| {
+                        service.update(cx, |service, cx| service.toggle_mute(Target::Input, cx))
+                    },
                 )
                 .into_any_element(),
             );
         }
 
-        let volume = services.audio.read(cx).output.map(|output| {
-            let (service, mute) = (services.audio.clone(), services.audio.clone());
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    icon_key(
-                        "mute",
-                        volume_icon(output.volume, output.muted),
-                        theme.key,
-                        output.muted,
-                        &theme,
-                    )
-                    .on_click(move |_, _, cx| {
-                        mute.update(cx, |service, cx| service.toggle_output(cx));
-                    }),
-                )
-                .child(slider(
-                    "volume",
-                    if output.muted { 0. } else { output.volume },
-                    theme,
-                    window,
-                    cx,
-                    move |value, cx| {
-                        service.update(cx, |service, cx| service.set_volume(value, cx))
-                    },
-                ))
-                .child(
-                    div()
-                        .w(px(32.))
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_right()
-                        .child(format!("{:.0}", output.volume * 100.)),
-                )
+        let output = services.audio.read(cx).output;
+        let volume = output.map(|output| {
+            level_row(
+                Target::Output,
+                volume_icon(output.volume, output.muted),
+                output,
+                theme,
+                window,
+                cx,
+            )
+            .child(
+                icon_key("sound", "tune", theme.key, false, &theme).on_click(|_, _, cx| {
+                    overlay::toggle(overlay::Kind::Sound, None, None, cx);
+                }),
+            )
         });
         let brightness = services.brightness.read(cx).level.map(|level| {
             let service = services.brightness.clone();

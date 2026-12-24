@@ -1,14 +1,13 @@
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyView, App, Context, DisplayId, FocusHandle, Global,
-    KeyBinding, MouseButton, Pixels, Window, WindowHandle, actions, div, ease_out_quint,
-    layer_shell::*, prelude::*, px, size,
+    AnimationExt as _, AnyView, App, Context, DisplayId, FocusHandle, Global, KeyBinding,
+    MouseButton, Pixels, Window, WindowHandle, actions, div, layer_shell::*, prelude::*, px, size,
 };
 
 use super::{
-    LayerSpec, dock, launcher::Launcher, menu::Menu, notifications::Center, open_layer,
-    quick::Quick, root, wallpapers::Wallpapers,
+    LEAVE, LayerSpec, dock, launcher::Launcher, menu::Menu, notifications::Center, open_layer,
+    presence, quick::Quick, root, sound::Sound, wallpapers::Wallpapers,
 };
 use crate::{config::config, services::Services};
 
@@ -20,6 +19,7 @@ const MARGIN: f32 = 8.;
 pub enum Kind {
     Launcher,
     Quick,
+    Sound,
     Notifications,
     Wallpapers,
     /// ドックのアイコンの右クリックメニュー
@@ -31,6 +31,7 @@ impl Kind {
         Some(match name {
             "launcher" => Self::Launcher,
             "quick" => Self::Quick,
+            "sound" => Self::Sound,
             "notifications" => Self::Notifications,
             "wallpapers" => Self::Wallpapers,
             _ => return None,
@@ -40,7 +41,7 @@ impl Kind {
     fn width(&self) -> f32 {
         match self {
             Self::Launcher => 560.,
-            Self::Quick => 424.,
+            Self::Quick | Self::Sound => 424.,
             Self::Notifications => 408.,
             Self::Wallpapers => 744.,
             Self::Menu(_) => 256.,
@@ -87,23 +88,45 @@ pub fn is_showing(kind: &Kind, cx: &App) -> bool {
 }
 
 pub fn close(cx: &mut App) {
-    if let Some(window) = cx
+    close_then(cx, |_| {});
+}
+
+/// パネルが消えてからrunを呼ぶ。キーボードを独占している間は、
+/// コンポジタが他のウィンドウにフォーカスを渡さない
+pub fn close_then(cx: &mut App, run: impl FnOnce(&mut App) + 'static) {
+    let Some(window) = cx
         .global_mut::<Overlays>()
         .current
         .take()
         .and_then(|slot| slot.window)
-    {
-        remove(window, cx);
-    }
-}
-
-fn remove(window: WindowHandle<Overlay>, cx: &mut App) {
+    else {
+        run(cx);
+        return;
+    };
     // 自分自身の更新中に呼ばれても閉じられるようにする
     cx.defer(move |cx| {
         window
-            .update(cx, |_, window, _| window.remove_window())
+            .update(cx, |overlay, window, cx| {
+                overlay.closing = true;
+                // 消えかけのパネルに入力が届かないようにする
+                window.blur(cx);
+                window.set_input_region(Some(&[]));
+                cx.notify();
+            })
             .ok();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(LEAVE).await;
+            cx.update(|cx| remove(window, cx));
+            cx.update(run);
+        })
+        .detach();
     });
+}
+
+fn remove(window: WindowHandle<Overlay>, cx: &mut App) {
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .ok();
 }
 
 /// displayがNoneならフォーカス中の出力に出す
@@ -125,7 +148,7 @@ fn open(kind: Kind, display: Option<DisplayId>, x: Option<Pixels>, cx: &mut App)
         .and_then(|id| cx.global::<Overlays>().anchors.borrow().get(&id).copied())
         .unwrap_or_default();
     let x = x.or(match kind {
-        Kind::Quick => anchors.quick,
+        Kind::Quick | Kind::Sound => anchors.quick,
         Kind::Notifications => anchors.clock,
         _ => None,
     });
@@ -180,6 +203,7 @@ pub struct Overlay {
     focus: FocusHandle,
     width: Pixels,
     x: Option<Pixels>,
+    closing: bool,
 }
 
 impl Overlay {
@@ -190,6 +214,7 @@ impl Overlay {
         let content = match kind {
             Kind::Launcher => cx.new(|cx| Launcher::new(window, cx)).into(),
             Kind::Quick => cx.new(Quick::new).into(),
+            Kind::Sound => cx.new(Sound::new).into(),
             Kind::Notifications => cx.new(Center::new).into(),
             Kind::Wallpapers => cx.new(Wallpapers::new).into(),
             Kind::Menu(app) => cx.new(|cx| Menu::new(app, cx)).into(),
@@ -214,6 +239,7 @@ impl Overlay {
             focus,
             width,
             x,
+            closing: false,
         }
     }
 }
@@ -246,9 +272,9 @@ impl Render for Overlay {
                     .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
                     .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(self.content.clone())
-                    .with_animation(
-                        "enter",
-                        Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
+                    .with_spring(
+                        "presence",
+                        presence(!self.closing),
                         move |panel, progress| {
                             panel
                                 .opacity(progress)

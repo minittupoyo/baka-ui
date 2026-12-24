@@ -120,8 +120,7 @@ impl Launcher {
 
     fn launch(&self, index: usize, cx: &mut Context<Self>) {
         if let Some(entry) = self.results.get(index).cloned() {
-            overlay::close(cx);
-            entry.launch(cx);
+            overlay::close_then(cx, move |cx| entry.launch(cx));
         }
     }
 }

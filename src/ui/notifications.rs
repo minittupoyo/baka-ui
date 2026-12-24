@@ -157,8 +157,10 @@ pub fn card(notification: &Notification, theme: &Theme, cx: &mut App) -> gpui::S
             let service = service.clone();
             move |_, _, cx| {
                 if has_default {
-                    super::overlay::close(cx);
-                    service.update(cx, |service, cx| service.activate(id, "default", cx));
+                    let service = service.clone();
+                    super::overlay::close_then(cx, move |cx| {
+                        service.update(cx, |service, cx| service.activate(id, "default", cx));
+                    });
                 }
             }
         })

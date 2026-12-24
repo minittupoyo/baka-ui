@@ -263,8 +263,8 @@ impl Dock {
                 .on_click({
                     let (app, windows) = (app.clone(), windows.clone());
                     move |_: &ClickEvent, _, cx| {
-                        overlay::close(cx);
-                        activate(&app, &windows, cx);
+                        let (app, windows) = (app.clone(), windows.clone());
+                        overlay::close_then(cx, move |cx| activate(&app, &windows, cx));
                     }
                 })
                 .on_aux_click(move |event: &ClickEvent, _, cx| {
@@ -276,8 +276,8 @@ impl Dock {
                             cx,
                         );
                     } else if event.is_middle_click() {
-                        overlay::close(cx);
-                        launch(&app, cx);
+                        let app = app.clone();
+                        overlay::close_then(cx, move |cx| launch(&app, cx));
                     }
                 }),
             )

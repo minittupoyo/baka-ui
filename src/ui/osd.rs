@@ -2,13 +2,14 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{
-    Animation, AnimationExt as _, App, Context, FontWeight, Global, Task, Window, WindowHandle,
-    div, ease_out_quint, layer_shell::*, prelude::*, px, size,
+    AnimationExt as _, App, Context, FontWeight, Global, Task, Window, WindowHandle, div,
+    layer_shell::*, prelude::*, px, size,
 };
 
 use super::{
-    LayerSpec, case, display, dock, open_layer,
+    LEAVE, LayerSpec, case, display, dock, open_layer,
     overlay::{self, Kind},
+    presence,
     quick::volume_icon,
     root,
 };
@@ -92,16 +93,18 @@ pub fn init(cx: &mut App) {
 }
 
 fn show(content: Content, cx: &mut App) {
-    // クイックパネルには同じ値が出ている
-    if overlay::is_showing(&Kind::Quick, cx) {
+    // これらのパネルには同じ値が出ている
+    if [Kind::Quick, Kind::Sound]
+        .iter()
+        .any(|kind| overlay::is_showing(kind, cx))
+    {
         return;
     }
     let timer = cx.spawn(async move |cx| {
         cx.background_executor().timer(DURATION).await;
-        cx.update(|cx| {
-            cx.global_mut::<State>().shown = None;
-            sync(cx);
-        });
+        cx.update(|cx| cx.global_mut::<State>().shown = None);
+        cx.background_executor().timer(LEAVE).await;
+        cx.update(sync);
     });
     let state = cx.global_mut::<State>();
     state.shown = Some(content);
@@ -208,7 +211,7 @@ fn meter(percent: u32, dim: bool, theme: &Theme) -> impl IntoElement {
 impl Render for Osd {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(cx);
-        // 閉じる直前に空の表示を見せない
+        // 消えていく間は最後の値を見せる
         self.content = cx.global::<State>().shown.or(self.content);
         let bottom = self.bottom;
 
@@ -261,9 +264,9 @@ impl Render for Osd {
                 .h(px(HEIGHT))
                 .p(px(8.))
                 .child(screen)
-                .with_animation(
-                    "enter",
-                    Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+                .with_spring(
+                    "presence",
+                    presence(cx.global::<State>().shown.is_some()),
                     move |case, progress| {
                         case.opacity(progress)
                             .bottom(px(bottom - 12. * (1. - progress)))

@@ -8,18 +8,19 @@ pub mod overlay;
 pub mod popups;
 pub mod quick;
 pub mod screens;
+pub mod sound;
 pub mod wallpaper;
 pub mod wallpapers;
 
-use std::{cell::Cell, path::PathBuf, rc::Rc};
+use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
 use anyhow::Result;
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, Context, DisplayId, Div, ElementId, Font, FontFallbacks,
     FontWeight, Hsla, InputEvent as _, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, Pixels, Size, Stateful, Task, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div, fill, img, layer_shell::*,
-    point, prelude::*, px,
+    MouseUpEvent, ObjectFit, Pixels, Size, SpringAnimation, SpringConfig, Stateful, Task, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div,
+    fill, img, layer_shell::*, point, prelude::*, px,
 };
 
 use crate::{
@@ -144,6 +145,21 @@ fn clear_hover_on_exit() -> impl IntoElement {
     )
     .absolute()
     .size_0()
+}
+
+/// 消える動きを見せてから窓を閉じるまでの時間
+pub const LEAVE: Duration = Duration::from_millis(130);
+
+/// 0と1の間を動く。途中で向きが変わっても滑らかにつながる
+pub fn presence(visible: bool) -> SpringAnimation<f32> {
+    let config = if visible {
+        SpringConfig::new(900., 60., 1.)
+    } else {
+        SpringConfig::new(2500., 100., 1.)
+    };
+    SpringAnimation::new(config)
+        .to(if visible { 1. } else { 0. })
+        .from(0.)
 }
 
 /// キーの高さ。押すとこの分だけ沈む
@@ -296,17 +312,26 @@ pub fn track_bounds(report: impl Fn(Bounds<Pixels>, &mut Window) + 'static) -> i
     .size_full()
 }
 
+/// フェーダーのつまみの状態
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Grip {
+    #[default]
+    Idle,
+    Hovered,
+    Held,
+}
+
 /// 0から1のフェーダー
 pub fn slider(
-    id: &'static str,
+    id: impl Into<ElementId>,
     value: f32,
     theme: Theme,
     window: &mut Window,
     cx: &mut App,
     change: impl Fn(f32, &mut App) + 'static,
 ) -> impl IntoElement {
-    let dragging = window
-        .use_keyed_state(id, cx, |_, _| Rc::new(Cell::new(false)))
+    let grip = window
+        .use_keyed_state(id, cx, |_, _| Rc::new(Cell::new(Grip::default())))
         .read(cx)
         .clone();
     let change = Rc::new(change);
@@ -344,46 +369,76 @@ pub fn slider(
                 );
             }
 
-            let cap = Bounds {
-                origin: point(x, bounds.center().y - px(13.)),
-                size: gpui::size(knob, px(23.)),
+            let held = grip.get() == Grip::Held;
+            let tone = if held { theme.accent } else { theme.key };
+            let base = Bounds {
+                origin: point(x, bounds.center().y - px(10.)),
+                size: gpui::size(knob, px(24.)),
             };
-            let mut side = cap;
-            side.origin.y += px(3.);
-            window.paint_quad(fill(side, theme.key.edge).corner_radii(px(5.)));
-            window.paint_quad(fill(cap, theme.key.face).corner_radii(px(5.)));
+            let mut cap = base;
+            cap.origin.y -= px(if held { 1. } else { DEPTH });
+            let (face, line) = match grip.get() {
+                Grip::Idle => (tone.face, theme.accent.face),
+                Grip::Hovered => (tone.hover, theme.accent.face),
+                Grip::Held => (tone.face, tone.ink),
+            };
+            window.paint_quad(fill(base, tone.edge).corner_radii(px(5.)));
+            window.paint_quad(fill(cap, face).corner_radii(px(5.)));
             window.paint_quad(fill(
                 Bounds {
                     origin: point(cap.center().x - px(1.), cap.top() + px(5.)),
-                    size: gpui::size(px(2.), px(13.)),
+                    size: gpui::size(px(2.), px(14.)),
                 },
-                theme.accent.face,
+                line,
             ));
 
             let at = move |x: Pixels| {
                 ((x - bounds.left() - knob / 2.) / (bounds.size.width - knob)).clamp(0., 1.)
             };
+            let current = grip.clone();
+            let grab = move |state: Grip, window: &mut Window| {
+                if grip.replace(state) != state {
+                    window.refresh();
+                }
+            };
+            let under = move |position| {
+                if cap.union(&base).contains(&position) {
+                    Grip::Hovered
+                } else {
+                    Grip::Idle
+                }
+            };
             window.on_mouse_event({
-                let (dragging, change) = (dragging.clone(), change.clone());
-                move |event: &MouseDownEvent, phase, _, cx| {
+                let (grab, change) = (grab.clone(), change.clone());
+                move |event: &MouseDownEvent, phase, window, cx| {
                     if phase.bubble()
                         && event.button == MouseButton::Left
                         && bounds.contains(&event.position)
                     {
-                        dragging.set(true);
+                        grab(Grip::Held, window);
                         change(at(event.position.x), cx);
                     }
                 }
             });
             window.on_mouse_event({
-                let dragging = dragging.clone();
-                move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase.bubble() && dragging.get() {
+                let grab = grab.clone();
+                move |event: &MouseMoveEvent, phase, window, cx| {
+                    if !phase.bubble() {
+                        return;
+                    }
+                    if current.get() == Grip::Held {
                         change(at(event.position.x), cx);
+                    } else {
+                        grab(under(event.position), window);
                     }
                 }
             });
-            window.on_mouse_event(move |_: &MouseUpEvent, _, _, _| dragging.set(false));
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
+                // 他の要素の上で離しても受け取れるよう、captureで見る
+                if phase.capture() && event.button == MouseButton::Left {
+                    grab(under(event.position), window);
+                }
+            });
         },
     )
     .h(px(28.))

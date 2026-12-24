@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::{ClickEvent, Context, SharedString, Window, div, prelude::*, px};
 
 use super::{case, dock::windows_of, key, overlay};
@@ -28,6 +30,7 @@ fn item(
     theme: &Theme,
     run: impl Fn(&mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    let run = Rc::new(run);
     key(index, theme.key, false, theme)
         .h(px(36.))
         .px(px(10.))
@@ -35,8 +38,8 @@ fn item(
         .child(icon(icon_name, 16.).text_color(theme.key.ink))
         .child(div().flex_1().min_w_0().truncate().child(label.into()))
         .on_click(move |_: &ClickEvent, _, cx| {
-            overlay::close(cx);
-            run(cx);
+            let run = run.clone();
+            overlay::close_then(cx, move |cx| run(cx));
         })
 }
 
