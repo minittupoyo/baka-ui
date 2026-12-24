@@ -1,0 +1,32 @@
+[package]
+name = "baka-ui"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+async-channel = "2.5.0"
+env_logger = "0.11"
+freedesktop-icons = "0.4.0"
+futures = "0.3.34"
+gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "wayland"] }
+gpui_platform = { version = "0.3.0", features = ["wayland"] }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+jiff = "0.2.46"
+libc = "0.2"
+log = "0.4"
+nucleo-matcher = "0.3.1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+shell-words = "1.1.1"
+toml = "1.2.3"
+unicode-segmentation = "1.14.0"
+uuid = { version = "1.30.0", features = ["v5"] }
+zbus = "6.8.0"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+strip = true

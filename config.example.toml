@@ -1,0 +1,19 @@
+# ~/.config/baka-ui/config.toml
+
+mode = "auto" # auto | light | dark
+flavor = "auto" # auto | ramune | melon | mikan | ichigo | budou
+font = "LINE Seed JP"
+# icon_theme = "Papirus"
+# terminal = "kitty"
+# lock_command = "hyprlock"
+
+[wallpaper]
+directory = "~/Pictures/Wallpapers"
+interval_minutes = 0 # 0で自動切り替えなし
+
+[dock]
+autohide = false
+pinned = ["kitty", "firefox"] # .desktopファイルのID
+
+[notifications]
+timeout_seconds = 6
