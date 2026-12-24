@@ -68,4 +68,4 @@ binds {
 
 ## ライセンス
 
-`assets/fonts`は[LINE Seed JP](https://seed.line.me/index_jp.html)(OFL-1.1)。
+[MIT](LICENSE)。ただし`assets/fonts`の[LINE Seed JP](https://seed.line.me/index_jp.html)は[OFL-1.1](assets/fonts/OFL.txt)。
