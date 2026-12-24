@@ -1,9 +1,13 @@
+use std::{cell::Cell, rc::Rc};
+
 use gpui::{
-    AnimationExt as _, AnyElement, App, Context, Div, FontWeight, ScrollHandle, SharedString,
-    SpringAnimation, SpringConfig, Window, div, prelude::*, px,
+    AnimationExt as _, AnyElement, App, Context, Div, FontWeight, Pixels, ScrollHandle,
+    SharedString, SpringAnimation, SpringConfig, Window, div, prelude::*, px,
 };
 
-use super::{DEPTH, app_icon, case, display, icon_key, key, led, quick::volume_icon, slider};
+use super::{
+    DEPTH, app_icon, case, display, icon_key, key, led, quick::volume_icon, slider, track_bounds,
+};
 use crate::{
     assets::icon,
     services::{
@@ -83,6 +87,9 @@ impl Tab {
 pub struct Sound {
     tab: Tab,
     scroll: ScrollHandle,
+    /// タブを切り替えた回数と、そのときの表示の高さ
+    switched: (usize, Option<Pixels>),
+    content_height: Rc<Cell<Pixels>>,
     /// モードの一覧を開いているカード
     expanded: Option<String>,
 }
@@ -103,6 +110,8 @@ impl Sound {
         Self {
             tab: Tab::Output,
             scroll: ScrollHandle::new(),
+            switched: (0, None),
+            content_height: Rc::default(),
             expanded: None,
         }
     }
@@ -349,11 +358,18 @@ impl Render for Sound {
                 .child(icon(name, 16.).text_color(tone.ink))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.tab == tab {
+                        return;
+                    }
                     this.tab = tab;
+                    this.switched = (this.switched.0 + 1, Some(this.scroll.bounds().size.height));
                     this.scroll.set_offset(Default::default());
                     cx.notify();
                 }))
         });
+
+        let (switches, previous) = self.switched;
+        let height = self.content_height.clone();
 
         case(&theme)
             .min_h_0()
@@ -364,14 +380,36 @@ impl Render for Sound {
                 div()
                     .id("sound")
                     .min_h_0()
-                    .p(px(14.))
-                    .pb(px(8.))
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .children(rows),
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .p(px(14.))
+                            .pb(px(8.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .child(track_bounds({
+                                let height = height.clone();
+                                move |bounds, _| height.set(bounds.size.height)
+                            }))
+                            .children(rows),
+                    )
+                    .with_spring(
+                        ("tab", switches),
+                        SpringAnimation::new(EXPAND).to(0.).from(1.),
+                        move |list, rest| match previous {
+                            // 落ち着いたら中身の高さに任せる
+                            Some(previous) if rest > 0.001 => {
+                                list.h(height.get() + (previous - height.get()) * rest)
+                            }
+                            _ => list,
+                        },
+                    ),
             )
             // パネルは下端が固定なので、下に置けば切り替えても動かない
             .child(
