@@ -6,8 +6,15 @@ use gpui::{
 };
 
 use super::{
-    LEAVE, LayerSpec, dock, launcher::Launcher, menu::Menu, notifications::Center, open_layer,
-    presence, quick::Quick, root, sound::Sound, wallpapers::Wallpapers,
+    LEAVE, LayerSpec, dock,
+    launcher::Launcher,
+    menu::{self, Menu},
+    notifications::Center,
+    open_layer, presence,
+    quick::Quick,
+    root,
+    sound::Sound,
+    wallpapers::Wallpapers,
 };
 use crate::{config::config, services::Services};
 
@@ -44,7 +51,7 @@ impl Kind {
             Self::Quick | Self::Sound => 424.,
             Self::Notifications => 408.,
             Self::Wallpapers => 744.,
-            Self::Menu(_) => 256.,
+            Self::Menu(_) => menu::WIDTH,
         }
     }
 }

@@ -27,6 +27,14 @@ pub struct Entry {
     terminal: bool,
     directory: Option<PathBuf>,
     wm_class: String,
+    pub actions: Vec<DesktopAction>,
+}
+
+/// 「新しいウィンドウ」など、アプリが用意した操作
+#[derive(Clone, Debug, PartialEq)]
+pub struct DesktopAction {
+    pub name: String,
+    exec: Vec<String>,
 }
 
 #[derive(Default)]
@@ -112,7 +120,14 @@ impl Apps {
 
 impl Entry {
     pub fn launch(&self, cx: &mut App) {
-        let mut command = self.exec.clone();
+        self.run(self.exec.clone(), cx);
+    }
+
+    pub fn launch_action(&self, action: &DesktopAction, cx: &mut App) {
+        self.run(action.exec.clone(), cx);
+    }
+
+    fn run(&self, mut command: Vec<String>, cx: &mut App) {
         if self.terminal {
             let terminal = config(cx)
                 .terminal
@@ -271,24 +286,29 @@ fn locales() -> Vec<String> {
         .collect()
 }
 
-fn parse(id: &str, text: &str, locales: &[String], desktops: &[String]) -> Option<Entry> {
-    let fields: HashMap<&str, &str> = text
-        .lines()
-        .skip_while(|line| line.trim() != "[Desktop Entry]")
+fn section<'a>(text: &'a str, header: &str) -> HashMap<&'a str, &'a str> {
+    text.lines()
+        .skip_while(|line| line.trim() != header)
         .skip(1)
         .take_while(|line| !line.starts_with('['))
         .filter(|line| !line.starts_with('#'))
         .filter_map(|line| line.split_once('='))
         .map(|(key, value)| (key.trim(), value.trim()))
-        .collect();
-    let text = |key: &str| {
-        locales
-            .iter()
-            .find_map(|locale| fields.get(format!("{key}[{locale}]").as_str()))
-            .or_else(|| fields.get(key))
-            .map(|value| unescape(value))
-            .unwrap_or_default()
-    };
+        .collect()
+}
+
+fn localized(fields: &HashMap<&str, &str>, key: &str, locales: &[String]) -> String {
+    locales
+        .iter()
+        .find_map(|locale| fields.get(format!("{key}[{locale}]").as_str()))
+        .or_else(|| fields.get(key))
+        .map(|value| unescape(value))
+        .unwrap_or_default()
+}
+
+fn parse(id: &str, source: &str, locales: &[String], desktops: &[String]) -> Option<Entry> {
+    let fields = section(source, "[Desktop Entry]");
+    let text = |key: &str| localized(&fields, key, locales);
     let flag = |key: &str| fields.get(key) == Some(&"true");
     let lists_desktop = |key: &str| {
         fields.get(key).map(|value| {
@@ -319,6 +339,20 @@ fn parse(id: &str, text: &str, locales: &[String], desktops: &[String]) -> Optio
         terminal: flag("Terminal"),
         directory: fields.get("Path").map(PathBuf::from),
         wm_class: text("StartupWMClass"),
+        actions: fields
+            .get("Actions")
+            .unwrap_or(&"")
+            .split(';')
+            .filter(|id| !id.is_empty())
+            .filter_map(|id| {
+                let fields = section(source, &format!("[Desktop Action {id}]"));
+                Some(DesktopAction {
+                    name: Some(localized(&fields, "Name", locales))
+                        .filter(|name| !name.is_empty())?,
+                    exec: parse_exec(&unescape(fields.get("Exec")?))?,
+                })
+            })
+            .collect(),
     })
 }
 
@@ -391,7 +425,8 @@ mod tests {
     fn parses_localized_entry() {
         let text = "# comment\n[Desktop Entry]\nType=Application\nName=Files\nName[ja]=ファイル\n\
                     Comment=Browse\nExec=files %U\nOnlyShowIn=GNOME;\n\
-                    [Desktop Action new]\nName=New\nExec=files --new\n";
+                    Actions=new;missing;\n\
+                    [Desktop Action new]\nName=New\nName[ja]=新規\nExec=files --new %U\n";
         let entry = parse(
             "files",
             text,
@@ -403,6 +438,9 @@ mod tests {
         assert_eq!(entry.description, "Browse");
         assert_eq!(entry.exec, ["files"]);
         assert!(entry.hidden);
+        assert_eq!(entry.actions.len(), 1);
+        assert_eq!(entry.actions[0].name, "新規");
+        assert_eq!(entry.actions[0].exec, ["files", "--new"]);
         assert!(!parse("files", text, &[], &["GNOME".into()]).unwrap().hidden);
     }
 
